@@ -40,11 +40,12 @@ services:
     networks:
       - caps-network
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
-      - /home/ubuntu/app/config:/config
+      - /home/ubuntu/app/config:/config:ro
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      JWT_SECRET: ${JWT_SECRET}
       AWS_S3_REGION: ap-northeast-2
       AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME}
       DISCORD_WEBHOOK_URI: ${DISCORD_WEBHOOK_URI}

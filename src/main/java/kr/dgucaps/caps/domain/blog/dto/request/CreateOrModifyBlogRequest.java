@@ -15,8 +15,9 @@ public record CreateOrModifyBlogRequest(
         String thumbnailUrl,
         @NotNull BlogCategory category,
         @NotNull Boolean isPrivate,
-        @NotNull Float writerGrade,
-        @NotBlank String writerName,
+        // 작성자 이름·기수는 서버의 인증된 회원 정보를 사용한다. (기존 클라이언트 호환을 위해 필드는 유지)
+        Float writerGrade,
+        String writerName,
         List<String> fileUrls,
         List<String> imageUrls
 ) {
@@ -29,8 +30,8 @@ public record CreateOrModifyBlogRequest(
                 .thumbnailUrl(thumbnailUrl)
                 .category(category)
                 .isPrivate(isPrivate)
-                .writerGrade(writerGrade)
-                .writerName(writerName)
+                .writerGrade(member.getGrade() != null ? member.getGrade() : 0f)
+                .writerName(member.getName())
                 .build();
     }
 }

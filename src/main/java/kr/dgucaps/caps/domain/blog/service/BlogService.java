@@ -76,13 +76,16 @@ public class BlogService {
     public BlogResponse modifyBlog(Integer blogId, Long memberId, CreateOrModifyBlogRequest request) {
         BlogPost blogPost = blogPostRepository.findWithDetailsById(blogId)
                 .orElseThrow(() -> new EntityNotFoundException(ErrorCode.BLOG_NOT_FOUND));
+        Member requester = memberRepository.findById(memberId)
+                .orElseThrow(() -> new EntityNotFoundException(ErrorCode.MEMBER_NOT_FOUND));
+        validateManagePermission(blogPost, requester);
 
         // 교체 전 URL 보관 (S3 정리 비교용)
         List<String> oldFileUrls = blogPost.getFiles().stream().map(BlogFile::getFileUrl).toList();
         List<String> oldImageUrls = blogPost.getImages().stream().map(BlogImage::getFileUrl).toList();
         String oldThumbnailUrl = blogPost.getThumbnailUrl();
 
-        // 본문 필드 갱신
+        // 본문 필드 갱신 (작성자 이름·기수는 기존 게시물의 값을 유지한다)
         blogPost.update(
                 request.title(),
                 request.subtitle(),
@@ -90,8 +93,8 @@ public class BlogService {
                 request.thumbnailUrl(),
                 request.category(),
                 request.isPrivate(),
-                request.writerGrade(),
-                request.writerName()
+                blogPost.getWriterGrade(),
+                blogPost.getWriterName()
         );
 
         List<String> urlsToDelete = new ArrayList<>();
@@ -119,9 +122,12 @@ public class BlogService {
 
     // 게시물 삭제
     @Transactional
-    public void deleteBlog(Integer blogId) {
+    public void deleteBlog(Integer blogId, Long memberId) {
         BlogPost blogPost = blogPostRepository.findWithDetailsById(blogId)
                 .orElseThrow(() -> new EntityNotFoundException(ErrorCode.BLOG_NOT_FOUND));
+        Member requester = memberRepository.findById(memberId)
+                .orElseThrow(() -> new EntityNotFoundException(ErrorCode.MEMBER_NOT_FOUND));
+        validateManagePermission(blogPost, requester);
 
         List<String> urlsToDelete = new ArrayList<>();
         blogPost.getFiles().stream().map(BlogFile::getFileUrl).forEach(urlsToDelete::add);
@@ -190,6 +196,17 @@ public class BlogService {
         }
         if (!hasBlogManageRole()) {
             throw new ForbiddenException(ErrorCode.BLOG_PRIVATE);
+        }
+    }
+
+    // 게시물 수정·삭제는 작성자 본인 또는 ADMIN/PRESIDENT만 허용한다.
+    private void validateManagePermission(BlogPost blogPost, Member requester) {
+        boolean isAuthor = blogPost.getMember() != null
+                && Objects.equals(blogPost.getMember().getId(), requester.getId());
+        Role role = requester.getRole();
+        boolean isAdmin = role == Role.ADMIN || role == Role.PRESIDENT;
+        if (!isAuthor && !isAdmin) {
+            throw new ForbiddenException(ErrorCode.FORBIDDEN);
         }
     }
 

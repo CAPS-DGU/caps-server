@@ -2,17 +2,21 @@ package kr.dgucaps.caps.domain.file.controller;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import kr.dgucaps.caps.domain.auth.dto.CustomOAuth2User;
 import kr.dgucaps.caps.domain.blog.repository.BlogFileRepository;
 import kr.dgucaps.caps.domain.blog.repository.BlogImageRepository;
 import kr.dgucaps.caps.domain.blog.repository.BlogPostRepository;
 import kr.dgucaps.caps.domain.file.dto.request.PresignedUrlRequest;
 import kr.dgucaps.caps.domain.file.service.FileService;
+import kr.dgucaps.caps.domain.member.entity.Role;
 import kr.dgucaps.caps.global.common.SuccessResponse;
 import kr.dgucaps.caps.global.error.ErrorCode;
 import kr.dgucaps.caps.global.error.exception.ForbiddenException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -35,6 +39,11 @@ public class FileController implements FileApi {
     @PostMapping("/presigned-url")
     public ResponseEntity<SuccessResponse<?>> getPresignedUrl(
             @Valid @RequestBody PresignedUrlRequest request) {
+        // 블로그·장부 자산은 해당 기능을 관리할 수 있는 운영진만 업로드할 수 있다.
+        String key = request.fileName();
+        if (key != null && (key.startsWith("blog/") || key.startsWith("ledger/")) && !hasManageRole()) {
+            throw new ForbiddenException(ErrorCode.FORBIDDEN);
+        }
         Map<String, String> result = fileService.generatePresignedUploadUrl(
                 request.fileName(),
                 request.fileType()
@@ -66,9 +75,9 @@ public class FileController implements FileApi {
         return SuccessResponse.ok(Map.of("downloadURL", presignedUrl));
     }
 
-    // 파일 삭제
+    // 파일 삭제 (임의 삭제 방지를 위해 운영진만 허용)
     @Override
-    @PreAuthorize("hasAnyRole('MEMBER', 'GRADUATE', 'COUNCIL', 'PRESIDENT', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('COUNCIL', 'PRESIDENT', 'ADMIN')")
     @DeleteMapping
     public ResponseEntity<Void> deleteFile(
             @RequestParam("key") @NotBlank String fileKey) {
@@ -81,5 +90,14 @@ public class FileController implements FileApi {
         return blogFileRepository.existsByFileUrl(fileKey)
                 || blogImageRepository.existsByFileUrl(fileKey)
                 || blogPostRepository.existsByThumbnailUrl(fileKey);
+    }
+
+    private boolean hasManageRole() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !(authentication.getPrincipal() instanceof CustomOAuth2User customUser)) {
+            return false;
+        }
+        Role role = customUser.authDto().role();
+        return role == Role.COUNCIL || role == Role.PRESIDENT || role == Role.ADMIN;
     }
 }

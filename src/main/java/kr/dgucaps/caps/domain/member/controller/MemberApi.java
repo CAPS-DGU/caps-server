@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import kr.dgucaps.caps.domain.member.dto.request.UpdateMemberRequest;
 import kr.dgucaps.caps.domain.member.dto.response.MemberInfoResponse;
+import kr.dgucaps.caps.global.annotation.Auth;
 import kr.dgucaps.caps.global.common.SuccessResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -28,16 +29,18 @@ public interface MemberApi {
     ResponseEntity<SuccessResponse<?>> getMemberInfo(Long memberId);
 
     @Operation(
-            summary = "다른 회원 정보 조회",
-            description = "본인이 아닌 회원을 번호로 조회합니다."
+            summary = "회원 정보 번호 조회",
+            description = "회원 번호로 조회합니다. 개인정보 보호를 위해 본인 또는 운영진만 조회할 수 있습니다."
     )
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "다른 회원 정보 조회 성공",
+            @ApiResponse(responseCode = "200", description = "회원 정보 조회 성공",
                     content = @Content(mediaType = "application/json",
                             schema = @Schema(implementation = MemberInfoResponse.class))),
+            @ApiResponse(responseCode = "403", description = "본인 또는 운영진이 아닌 경우"),
             @ApiResponse(responseCode = "404", description = "회원이 존재하지 않음")
     })
-    ResponseEntity<SuccessResponse<?>> getOtherMemberInfo(@PathVariable("memberId") Long memberId);
+    ResponseEntity<SuccessResponse<?>> getOtherMemberInfo(@Auth Long requesterId,
+                                                          @PathVariable("memberId") Long memberId);
 
     @Operation(
             summary = "내 정보 수정",

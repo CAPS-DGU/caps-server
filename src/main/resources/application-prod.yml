@@ -1,0 +1,6 @@
+# 운영 프로파일에서는 API 문서와 Swagger UI를 비공개로 전환한다.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

@@ -94,6 +94,7 @@ public interface BlogApi {
             @ApiResponse(responseCode = "404", description = "존재하지 않는 게시물입니다.")
     })
     ResponseEntity<Void> deleteBlog(
+            @Auth Long memberId,
             @PathVariable("blogId") Integer blogId
     );
 }

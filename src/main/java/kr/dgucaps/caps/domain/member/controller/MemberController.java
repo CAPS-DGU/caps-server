@@ -22,8 +22,9 @@ public class MemberController implements MemberApi {
     }
 
     @GetMapping("/{memberId}")
-    public ResponseEntity<SuccessResponse<?>> getOtherMemberInfo(@PathVariable("memberId") Long memberId) {
-        return SuccessResponse.ok(memberService.getMemberInfo(memberId));
+    public ResponseEntity<SuccessResponse<?>> getOtherMemberInfo(@Auth Long requesterId,
+                                                                 @PathVariable("memberId") Long memberId) {
+        return SuccessResponse.ok(memberService.getMemberInfo(requesterId, memberId));
     }
 
     @PatchMapping("/me")

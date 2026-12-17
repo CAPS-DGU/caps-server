@@ -17,6 +17,7 @@ import kr.dgucaps.caps.domain.member.repository.MemberRepository;
 import kr.dgucaps.caps.global.error.ErrorCode;
 import kr.dgucaps.caps.global.error.exception.EntityNotFoundException;
 import kr.dgucaps.caps.global.error.exception.ForbiddenException;
+import kr.dgucaps.caps.global.error.exception.InvalidValueException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
@@ -65,6 +66,7 @@ public class BlogService {
     public BlogResponse createBlog(Long memberId, CreateOrModifyBlogRequest request) {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new EntityNotFoundException(ErrorCode.MEMBER_NOT_FOUND));
+        validateBlogKeys(request.thumbnailUrl(), request.fileUrls(), request.imageUrls());
         BlogPost blogPost = request.toEntity(member);
         attachFiles(blogPost, request.fileUrls());
         attachImages(blogPost, request.imageUrls());
@@ -79,6 +81,7 @@ public class BlogService {
         Member requester = memberRepository.findById(memberId)
                 .orElseThrow(() -> new EntityNotFoundException(ErrorCode.MEMBER_NOT_FOUND));
         validateManagePermission(blogPost, requester);
+        validateBlogKeys(request.thumbnailUrl(), request.fileUrls(), request.imageUrls());
 
         // 교체 전 URL 보관 (S3 정리 비교용)
         List<String> oldFileUrls = blogPost.getFiles().stream().map(BlogFile::getFileUrl).toList();
@@ -196,6 +199,36 @@ public class BlogService {
         }
         if (!hasBlogManageRole()) {
             throw new ForbiddenException(ErrorCode.BLOG_PRIVATE);
+        }
+    }
+
+    // 블로그 첨부·이미지·썸네일은 blog/ 접두사 키만 허용해 다른 기능의 S3 객체 삭제를 막는다.
+    private void validateBlogKeys(String thumbnailUrl, List<String> fileUrls, List<String> imageUrls) {
+        validateBlogKey(thumbnailUrl);
+        if (fileUrls != null) {
+            fileUrls.forEach(this::validateBlogKey);
+        }
+        if (imageUrls != null) {
+            imageUrls.forEach(this::validateBlogKey);
+        }
+    }
+
+    private void validateBlogKey(String key) {
+        if (key == null || key.isBlank()) {
+            return;
+        }
+        if (!key.startsWith("blog/")
+                || key.length() > 256
+                || key.startsWith("/")
+                || key.contains("..")
+                || key.contains("\\")
+                || key.contains("//")
+                || key.chars().anyMatch(Character::isISOControl)) {
+            throw new InvalidValueException(ErrorCode.BAD_REQUEST);
+        }
+        String rest = key.substring("blog/".length());
+        if (rest.isBlank() || rest.endsWith("/")) {
+            throw new InvalidValueException(ErrorCode.BAD_REQUEST);
         }
     }
 

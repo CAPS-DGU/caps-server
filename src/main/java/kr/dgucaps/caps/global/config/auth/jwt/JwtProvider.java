@@ -12,13 +12,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import javax.crypto.SecretKey;
 import java.util.Date;
-import java.util.List;
 
 @Component
 @RequiredArgsConstructor
@@ -86,6 +84,18 @@ public class JwtProvider {
         }
     }
 
+    public Long getMemberId(String token) {
+        try {
+            Claims claims = getJwtParser().parseSignedClaims(token).getPayload();
+            Object memberId = claims.get("memberId");
+            return memberId instanceof Number number ? number.longValue() : null;
+        } catch (ExpiredJwtException e) {
+            throw new UnauthorizedException(ErrorCode.EXPIRED_ACCESS_TOKEN);
+        } catch (JwtException | IllegalArgumentException e) {
+            throw new UnauthorizedException(ErrorCode.INVALID_ACCESS_TOKEN);
+        }
+    }
+
     public void validateRefreshToken(String token) {
         try {
             getJwtParser().parseSignedClaims(token);
@@ -96,34 +106,16 @@ public class JwtProvider {
         }
     }
 
+    // 토큰의 role 클레임은 사용하지 않는다. 권한은 항상 DB의 현재 회원 정보에서 조회한다.
     public Authentication getAuthentication(String token) {
         Claims claims = getJwtParser().parseSignedClaims(token).getPayload();
-        Long memberId = claims.get("memberId", Long.class);
-        String roleString = claims.get("role", String.class);
-        
-        AuthDto.AuthDtoBuilder builder = AuthDto.builder().memberId(memberId);
-        if (roleString != null) {
-            builder.role(kr.dgucaps.caps.domain.member.entity.Role.valueOf(roleString));
+        Object memberId = claims.get("memberId");
+        if (!(memberId instanceof Number number)) {
+            throw new UnauthorizedException(ErrorCode.INVALID_ACCESS_TOKEN);
         }
-        
-        AuthDto authDto = builder.build();
+        AuthDto authDto = AuthDto.builder().memberId(number.longValue()).build();
         CustomOAuth2User principal = new CustomOAuth2User(authDto);
         return new UsernamePasswordAuthenticationToken(principal, token, null);
-    }
-
-    public Authentication getAuthentication(String token, List<GrantedAuthority> authorities) {
-        Claims claims = getJwtParser().parseSignedClaims(token).getPayload();
-        Long memberId = claims.get("memberId", Long.class);
-        String roleString = claims.get("role", String.class);
-        
-        AuthDto.AuthDtoBuilder builder = AuthDto.builder().memberId(memberId);
-        if (roleString != null) {
-            builder.role(kr.dgucaps.caps.domain.member.entity.Role.valueOf(roleString));
-        }
-        
-        AuthDto authDto = builder.build();
-        CustomOAuth2User principal = new CustomOAuth2User(authDto);
-        return new UsernamePasswordAuthenticationToken(principal, token, authorities);
     }
 
     public void writeTokenCookies(HttpServletResponse response, String accessToken, String refreshToken) {

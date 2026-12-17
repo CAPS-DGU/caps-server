@@ -27,4 +27,10 @@ public interface BlogPostRepository extends JpaRepository<BlogPost, Integer> {
     Optional<BlogPost> findWithDetailsById(@Param("id") Integer id);
 
     boolean existsByThumbnailUrl(String thumbnailUrl);
+
+    @Query("select b.member.id from BlogPost b where b.thumbnailUrl = :thumbnailUrl")
+    java.util.List<Long> findOwnerIdsByThumbnailUrl(@Param("thumbnailUrl") String thumbnailUrl);
+
+    @Query("select count(b) > 0 from BlogPost b where b.thumbnailUrl = :thumbnailUrl and b.id <> :blogId")
+    boolean existsByThumbnailUrlExcludingBlog(@Param("thumbnailUrl") String thumbnailUrl, @Param("blogId") Integer blogId);
 }

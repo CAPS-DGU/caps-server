@@ -5,8 +5,13 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import kr.dgucaps.caps.domain.auth.dto.AuthDto;
+import kr.dgucaps.caps.domain.auth.dto.CustomOAuth2User;
+import kr.dgucaps.caps.domain.member.entity.Member;
 import kr.dgucaps.caps.domain.member.entity.Role;
+import kr.dgucaps.caps.domain.member.repository.MemberRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -26,6 +31,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String ACCESS_TOKEN = "accessToken";
 
     private final JwtProvider jwtProvider;
+    private final MemberRepository memberRepository;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
@@ -34,26 +40,34 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String purpose = jwtProvider.validateAccessToken(token);
 
             List<GrantedAuthority> authorities = new ArrayList<>();
-            
-            // JWT purpose에 따른 권한 추가
-            switch (purpose) {
-                case "ACCESS" -> authorities.add(new SimpleGrantedAuthority("ROLE_ACCESS"));
-                case "CONSENT" -> authorities.add(new SimpleGrantedAuthority("ROLE_CONSENT"));
-            }
+            Authentication authentication = null;
 
-            // Member의 Role 권한도 추가
             if ("ACCESS".equals(purpose)) {
-                Authentication tempAuth = jwtProvider.getAuthentication(token);
-                if (tempAuth.getPrincipal() instanceof kr.dgucaps.caps.domain.auth.dto.CustomOAuth2User customUser) {
-                    Role memberRole = customUser.authDto().role();
+                Long memberId = jwtProvider.getMemberId(token);
+                Member member = memberId == null ? null : memberRepository.findById(memberId).orElse(null);
+
+                // 토큰의 role 클레임이 아니라 DB의 현재 역할과 삭제 여부를 신뢰한다.
+                if (member != null && !member.isDeleted()) {
+                    Role memberRole = member.getRole();
+                    authorities.add(new SimpleGrantedAuthority("ROLE_ACCESS"));
                     if (memberRole != null) {
                         authorities.add(memberRole);
                     }
+                    AuthDto authDto = AuthDto.of(member.getId(), member.getKakaoId(), member.getName(), memberRole);
+                    CustomOAuth2User principal = new CustomOAuth2User(authDto);
+                    authentication = new UsernamePasswordAuthenticationToken(principal, token, authorities);
+                }
+            } else if ("CONSENT".equals(purpose)) {
+                Long memberId = jwtProvider.getMemberId(token);
+                if (memberId != null) {
+                    authorities.add(new SimpleGrantedAuthority("ROLE_CONSENT"));
+                    AuthDto authDto = AuthDto.builder().memberId(memberId).build();
+                    CustomOAuth2User principal = new CustomOAuth2User(authDto);
+                    authentication = new UsernamePasswordAuthenticationToken(principal, token, authorities);
                 }
             }
 
-            if (!authorities.isEmpty()) {
-                Authentication authentication = jwtProvider.getAuthentication(token, authorities);
+            if (authentication != null) {
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             }
         }

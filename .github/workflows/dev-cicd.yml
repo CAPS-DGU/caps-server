@@ -18,12 +18,6 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      # 📂 빌드 전에 환경변수를 로드하도록 설정
-      - name: Create application.yml for build
-        run: |
-          mkdir -p ./src/main/resources
-          echo "${{ secrets.DEVELOPMENT_APPLICATION }}" > ./src/main/resources/application.yml
-
       # Gradle 캐시 설정 (Gradle Wrapper 포함)
       - name: Cache Gradle packages
         uses: actions/cache@v3
@@ -37,6 +31,14 @@ jobs:
 
       - name: Build with Gradle Wrapper (Skip Tests)
         run: ./gradlew build -x test
+
+      # 빌드 산출물에 운영 설정 파일이 섞여 들어가지 않았는지 확인
+      - name: Verify application.yml is not packaged
+        run: |
+          if unzip -l build/libs/caps-0.0.1-SNAPSHOT.jar | grep -q 'BOOT-INF/classes/application.yml'; then
+            echo "::error::application.yml must not be packaged in the jar. Inject it at runtime from /config."
+            exit 1
+          fi
 
       # Docker 빌드 및 Docker Hub에 푸시
       - name: Docker build & push to Docker Hub
@@ -89,7 +91,7 @@ jobs:
             
             echo "📄 application.yml (GitHub Secret)"
             echo "${{ secrets.DEVELOPMENT_APPLICATION }}" | sudo tee /home/ubuntu/app/config/application.yml > /dev/null
-            sudo chmod 644 /home/ubuntu/app/config/application.yml
+            sudo chmod 600 /home/ubuntu/app/config/application.yml
             
             echo "📄 deploy .env"
             {
@@ -97,6 +99,8 @@ jobs:
               echo "MYSQL_ROOT_PASSWORD=${{ secrets.MYSQL_ROOT_PASSWORD }}"
               echo "AWS_S3_BUCKET_NAME=${{ secrets.S3_BUCKET_NAME }}"
               echo "DISCORD_WEBHOOK_URI=${{ secrets.DISCORD_WEBHOOK_URI }}"
+              echo "JWT_SECRET=${{ secrets.JWT_SECRET }}"
+              echo "BACKUP_S3_BUCKET=${{ secrets.BACKUP_S3_BUCKET }}"
             } | sudo tee /home/ubuntu/app/deploy/.env > /dev/null
             sudo chown ubuntu:ubuntu /home/ubuntu/app/deploy/.env
             sudo chmod 600 /home/ubuntu/app/deploy/.env

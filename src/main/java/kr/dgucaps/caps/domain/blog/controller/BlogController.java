@@ -71,9 +71,10 @@ public class BlogController implements BlogApi {
     @PreAuthorize("hasAnyRole('COUNCIL', 'PRESIDENT', 'ADMIN')")
     @DeleteMapping("/{blogId}")
     public ResponseEntity<Void> deleteBlog(
+            @Auth Long memberId,
             @PathVariable("blogId") Integer blogId
     ) {
-        blogService.deleteBlog(blogId);
+        blogService.deleteBlog(blogId, memberId);
         return SuccessResponse.noContent();
     }
 }

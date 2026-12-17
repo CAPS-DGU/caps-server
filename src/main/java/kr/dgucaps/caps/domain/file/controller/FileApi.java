@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import kr.dgucaps.caps.domain.file.dto.request.PresignedUrlRequest;
+import kr.dgucaps.caps.global.annotation.Auth;
 import kr.dgucaps.caps.global.common.SuccessResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -70,6 +71,7 @@ public interface FileApi {
             @ApiResponse(responseCode = "401", description = "파일을 삭제할 권한이 없음")
     })
     ResponseEntity<Void> deleteFile(
+            @Auth Long requesterId,
             @RequestParam("key") @NotBlank String fileKey
     );
 

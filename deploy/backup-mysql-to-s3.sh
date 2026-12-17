@@ -9,14 +9,24 @@ fi
 
 set -euo pipefail
 
-BUCKET="${AWS_S3_BUCKET_NAME}"
+# 백업은 서비스 자산과 분리된 비공개 버킷에만 업로드한다.
+# (BACKUP_S3_BUCKET 이 비어 있으면 공개 버킷으로 대체하지 않고 실패한다.)
+BUCKET="${BACKUP_S3_BUCKET:-}"
 REGION="${AWS_S3_REGION:-ap-northeast-2}"
+KMS_KEY_ID="${BACKUP_KMS_KEY_ID:-}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-KEY="mysql-weekly/caps-${STAMP}.sql.gz"
+SUFFIX="$(openssl rand -hex 4)"
+KEY="mysql-weekly/caps-${STAMP}-${SUFFIX}.sql.gz"
+
+if [[ -n "$KMS_KEY_ID" ]]; then
+  SSE_ARGS=(--sse aws:kms --sse-kms-key-id "$KMS_KEY_ID")
+else
+  SSE_ARGS=(--sse AES256)
+fi
 
 precheck() {
   [[ -n "${BUCKET:-}" ]] || {
-    echo "ERROR: AWS_S3_BUCKET_NAME is empty." >&2
+    echo "ERROR: BACKUP_S3_BUCKET is empty. Configure a private backup bucket." >&2
     exit 1
   }
 
@@ -28,7 +38,7 @@ precheck() {
 
 precheck
 
-sudo -n docker exec caps-mysql sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --triggers caps' | gzip | aws s3 cp - "s3://${BUCKET}/${KEY}" --region "$REGION"
+sudo -n docker exec caps-mysql sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --triggers caps' | gzip | aws s3 cp - "s3://${BUCKET}/${KEY}" --region "$REGION" "${SSE_ARGS[@]}"
 
 echo "Uploaded s3://${BUCKET}/${KEY}"
 

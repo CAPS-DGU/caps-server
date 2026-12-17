@@ -1,0 +1,5 @@
+.git
+.github
+deploy
+.env
+src/main/resources/application*.yml

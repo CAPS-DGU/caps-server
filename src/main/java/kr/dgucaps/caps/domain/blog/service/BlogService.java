@@ -10,6 +10,8 @@ import kr.dgucaps.caps.domain.blog.entity.BlogFile;
 import kr.dgucaps.caps.domain.blog.entity.BlogImage;
 import kr.dgucaps.caps.domain.blog.entity.BlogPost;
 import kr.dgucaps.caps.domain.blog.integration.BlogS3FilesDeletedEvent;
+import kr.dgucaps.caps.domain.blog.repository.BlogFileRepository;
+import kr.dgucaps.caps.domain.blog.repository.BlogImageRepository;
 import kr.dgucaps.caps.domain.blog.repository.BlogPostRepository;
 import kr.dgucaps.caps.domain.member.entity.Member;
 import kr.dgucaps.caps.domain.member.entity.Role;
@@ -17,6 +19,7 @@ import kr.dgucaps.caps.domain.member.repository.MemberRepository;
 import kr.dgucaps.caps.global.error.ErrorCode;
 import kr.dgucaps.caps.global.error.exception.EntityNotFoundException;
 import kr.dgucaps.caps.global.error.exception.ForbiddenException;
+import kr.dgucaps.caps.global.error.exception.InvalidValueException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
@@ -29,8 +32,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 @Service
 @Transactional(readOnly = true)
@@ -40,6 +45,8 @@ public class BlogService {
     private static final int PAGE_SIZE = 12;
 
     private final BlogPostRepository blogPostRepository;
+    private final BlogImageRepository blogImageRepository;
+    private final BlogFileRepository blogFileRepository;
     private final MemberRepository memberRepository;
     private final ApplicationEventPublisher publisher;
 
@@ -65,6 +72,8 @@ public class BlogService {
     public BlogResponse createBlog(Long memberId, CreateOrModifyBlogRequest request) {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new EntityNotFoundException(ErrorCode.MEMBER_NOT_FOUND));
+        validateBlogKeys(request.thumbnailUrl(), request.fileUrls(), request.imageUrls());
+        validateBlogAssetReferences(null, request.thumbnailUrl(), request.fileUrls(), request.imageUrls());
         BlogPost blogPost = request.toEntity(member);
         attachFiles(blogPost, request.fileUrls());
         attachImages(blogPost, request.imageUrls());
@@ -76,13 +85,18 @@ public class BlogService {
     public BlogResponse modifyBlog(Integer blogId, Long memberId, CreateOrModifyBlogRequest request) {
         BlogPost blogPost = blogPostRepository.findWithDetailsById(blogId)
                 .orElseThrow(() -> new EntityNotFoundException(ErrorCode.BLOG_NOT_FOUND));
+        Member requester = memberRepository.findById(memberId)
+                .orElseThrow(() -> new EntityNotFoundException(ErrorCode.MEMBER_NOT_FOUND));
+        validateManagePermission(blogPost, requester);
+        validateBlogKeys(request.thumbnailUrl(), request.fileUrls(), request.imageUrls());
+        validateBlogAssetReferences(blogId, request.thumbnailUrl(), request.fileUrls(), request.imageUrls());
 
         // 교체 전 URL 보관 (S3 정리 비교용)
         List<String> oldFileUrls = blogPost.getFiles().stream().map(BlogFile::getFileUrl).toList();
         List<String> oldImageUrls = blogPost.getImages().stream().map(BlogImage::getFileUrl).toList();
         String oldThumbnailUrl = blogPost.getThumbnailUrl();
 
-        // 본문 필드 갱신
+        // 본문 필드 갱신 (작성자 이름·기수는 기존 게시물의 값을 유지한다)
         blogPost.update(
                 request.title(),
                 request.subtitle(),
@@ -90,8 +104,8 @@ public class BlogService {
                 request.thumbnailUrl(),
                 request.category(),
                 request.isPrivate(),
-                request.writerGrade(),
-                request.writerName()
+                blogPost.getWriterGrade(),
+                blogPost.getWriterName()
         );
 
         List<String> urlsToDelete = new ArrayList<>();
@@ -119,9 +133,12 @@ public class BlogService {
 
     // 게시물 삭제
     @Transactional
-    public void deleteBlog(Integer blogId) {
+    public void deleteBlog(Integer blogId, Long memberId) {
         BlogPost blogPost = blogPostRepository.findWithDetailsById(blogId)
                 .orElseThrow(() -> new EntityNotFoundException(ErrorCode.BLOG_NOT_FOUND));
+        Member requester = memberRepository.findById(memberId)
+                .orElseThrow(() -> new EntityNotFoundException(ErrorCode.MEMBER_NOT_FOUND));
+        validateManagePermission(blogPost, requester);
 
         List<String> urlsToDelete = new ArrayList<>();
         blogPost.getFiles().stream().map(BlogFile::getFileUrl).forEach(urlsToDelete::add);
@@ -190,6 +207,73 @@ public class BlogService {
         }
         if (!hasBlogManageRole()) {
             throw new ForbiddenException(ErrorCode.BLOG_PRIVATE);
+        }
+    }
+
+    // 블로그 첨부·이미지·썸네일은 blog/ 접두사 키만 허용해 다른 기능의 S3 객체 삭제를 막는다.
+    private void validateBlogKeys(String thumbnailUrl, List<String> fileUrls, List<String> imageUrls) {
+        validateBlogKey(thumbnailUrl);
+        if (fileUrls != null) {
+            fileUrls.forEach(this::validateBlogKey);
+        }
+        if (imageUrls != null) {
+            imageUrls.forEach(this::validateBlogKey);
+        }
+    }
+
+    private void validateBlogKey(String key) {
+        if (key == null || key.isBlank()) {
+            return;
+        }
+        if (!key.startsWith("blog/")
+                || key.length() > 256
+                || key.startsWith("/")
+                || key.contains("..")
+                || key.contains("\\")
+                || key.contains("//")
+                || key.chars().anyMatch(Character::isISOControl)) {
+            throw new InvalidValueException(ErrorCode.BAD_REQUEST);
+        }
+        String rest = key.substring("blog/".length());
+        if (rest.isBlank() || rest.endsWith("/")) {
+            throw new InvalidValueException(ErrorCode.BAD_REQUEST);
+        }
+    }
+
+    // 다른 게시글이 이미 참조 중인 blog/ 키를 가져와 삭제 이벤트를 유발하지 못하게 막는다.
+    private void validateBlogAssetReferences(Integer blogId, String thumbnailUrl, List<String> fileUrls, List<String> imageUrls) {
+        Set<String> keys = new LinkedHashSet<>();
+        if (thumbnailUrl != null && !thumbnailUrl.isBlank()) {
+            keys.add(thumbnailUrl);
+        }
+        if (fileUrls != null) {
+            fileUrls.stream().filter(key -> key != null && !key.isBlank()).forEach(keys::add);
+        }
+        if (imageUrls != null) {
+            imageUrls.stream().filter(key -> key != null && !key.isBlank()).forEach(keys::add);
+        }
+        for (String key : keys) {
+            boolean usedByOtherPost = blogId == null
+                    ? blogPostRepository.existsByThumbnailUrl(key)
+                            || blogImageRepository.existsByFileUrl(key)
+                            || blogFileRepository.existsByFileUrl(key)
+                    : blogPostRepository.existsByThumbnailUrlExcludingBlog(key, blogId)
+                            || blogImageRepository.existsByFileUrlExcludingBlog(key, blogId)
+                            || blogFileRepository.existsByFileUrlExcludingBlog(key, blogId);
+            if (usedByOtherPost) {
+                throw new InvalidValueException(ErrorCode.BAD_REQUEST);
+            }
+        }
+    }
+
+    // 게시물 수정·삭제는 작성자 본인 또는 ADMIN/PRESIDENT만 허용한다.
+    private void validateManagePermission(BlogPost blogPost, Member requester) {
+        boolean isAuthor = blogPost.getMember() != null
+                && Objects.equals(blogPost.getMember().getId(), requester.getId());
+        Role role = requester.getRole();
+        boolean isAdmin = role == Role.ADMIN || role == Role.PRESIDENT;
+        if (!isAuthor && !isAdmin) {
+            throw new ForbiddenException(ErrorCode.FORBIDDEN);
         }
     }
 

@@ -8,9 +8,15 @@ import kr.dgucaps.caps.domain.blog.repository.BlogImageRepository;
 import kr.dgucaps.caps.domain.blog.repository.BlogPostRepository;
 import kr.dgucaps.caps.domain.file.dto.request.PresignedUrlRequest;
 import kr.dgucaps.caps.domain.file.service.FileService;
+import kr.dgucaps.caps.domain.ledger.repository.LedgerRepository;
+import kr.dgucaps.caps.domain.member.entity.Member;
 import kr.dgucaps.caps.domain.member.entity.Role;
+import kr.dgucaps.caps.domain.member.repository.MemberRepository;
+import kr.dgucaps.caps.domain.report.repository.ReportFileRepository;
+import kr.dgucaps.caps.global.annotation.Auth;
 import kr.dgucaps.caps.global.common.SuccessResponse;
 import kr.dgucaps.caps.global.error.ErrorCode;
+import kr.dgucaps.caps.global.error.exception.EntityNotFoundException;
 import kr.dgucaps.caps.global.error.exception.ForbiddenException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +26,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -32,6 +40,9 @@ public class FileController implements FileApi {
     private final BlogFileRepository blogFileRepository;
     private final BlogImageRepository blogImageRepository;
     private final BlogPostRepository blogPostRepository;
+    private final ReportFileRepository reportFileRepository;
+    private final LedgerRepository ledgerRepository;
+    private final MemberRepository memberRepository;
 
     // Presigned URL 발급 (파일 업로드용)
     @Override
@@ -81,14 +92,55 @@ public class FileController implements FileApi {
         return SuccessResponse.ok(Map.of("downloadURL", presignedUrl));
     }
 
-    // 파일 삭제 (임의 삭제 방지를 위해 운영진만 허용)
+    // 파일 삭제 (운영진이라도 타인 자산·다른 기능의 키를 임의 삭제하지 못한다)
     @Override
     @PreAuthorize("hasAnyRole('COUNCIL', 'PRESIDENT', 'ADMIN')")
     @DeleteMapping
     public ResponseEntity<Void> deleteFile(
+            @Auth Long requesterId,
             @RequestParam("key") @NotBlank String fileKey) {
-        fileService.deleteFile(fileKey);
+        String key = fileService.validateStoredKey(fileKey);
+        Member requester = memberRepository.findById(requesterId)
+                .orElseThrow(() -> new EntityNotFoundException(ErrorCode.MEMBER_NOT_FOUND));
+        authorizeDelete(key, requester);
+        fileService.deleteFile(key);
         return SuccessResponse.noContent();
+    }
+
+    private void authorizeDelete(String key, Member requester) {
+        Role role = requester.getRole();
+        boolean privileged = role == Role.ADMIN || role == Role.PRESIDENT;
+        boolean manage = privileged || role == Role.COUNCIL;
+
+        List<Long> blogOwners = new ArrayList<>();
+        blogOwners.addAll(blogPostRepository.findOwnerIdsByThumbnailUrl(key));
+        blogOwners.addAll(blogImageRepository.findOwnerIdsByFileUrl(key));
+        blogOwners.addAll(blogFileRepository.findOwnerIdsByFileUrl(key));
+        boolean blogOwner = !blogOwners.isEmpty()
+                && blogOwners.stream().allMatch(ownerId -> ownerId.equals(requester.getId()));
+        if (!blogOwners.isEmpty() && !privileged && !blogOwner) {
+            throw new ForbiddenException(ErrorCode.FORBIDDEN);
+        }
+
+        boolean ledgerReferenced = ledgerRepository.findAll().stream()
+                .anyMatch(ledger -> ledger.getFileUrls() != null && ledger.getFileUrls().contains(key));
+        if (ledgerReferenced && !manage) {
+            throw new ForbiddenException(ErrorCode.FORBIDDEN);
+        }
+
+        List<Long> reportOwners = reportFileRepository.findOwnerIdsByFileUrl(key);
+        if (!reportOwners.isEmpty() && !privileged) {
+            throw new ForbiddenException(ErrorCode.FORBIDDEN);
+        }
+
+        boolean referenced = !blogOwners.isEmpty() || ledgerReferenced || !reportOwners.isEmpty();
+        if (!referenced) {
+            // 참조가 없는 객체는 레거시 장부 첨부 정리(ledger/)에 한해 운영진, 그 외는 ADMIN/PRESIDENT만 허용
+            boolean unreferencedLedgerByManager = key.startsWith("ledger/") && manage;
+            if (!privileged && !unreferencedLedgerByManager) {
+                throw new ForbiddenException(ErrorCode.FORBIDDEN);
+            }
+        }
     }
 
     // 블로그에 등록된 첨부파일·본문 이미지·썸네일인지 확인

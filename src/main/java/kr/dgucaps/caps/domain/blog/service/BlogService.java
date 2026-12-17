@@ -10,6 +10,8 @@ import kr.dgucaps.caps.domain.blog.entity.BlogFile;
 import kr.dgucaps.caps.domain.blog.entity.BlogImage;
 import kr.dgucaps.caps.domain.blog.entity.BlogPost;
 import kr.dgucaps.caps.domain.blog.integration.BlogS3FilesDeletedEvent;
+import kr.dgucaps.caps.domain.blog.repository.BlogFileRepository;
+import kr.dgucaps.caps.domain.blog.repository.BlogImageRepository;
 import kr.dgucaps.caps.domain.blog.repository.BlogPostRepository;
 import kr.dgucaps.caps.domain.member.entity.Member;
 import kr.dgucaps.caps.domain.member.entity.Role;
@@ -30,8 +32,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 @Service
 @Transactional(readOnly = true)
@@ -41,6 +45,8 @@ public class BlogService {
     private static final int PAGE_SIZE = 12;
 
     private final BlogPostRepository blogPostRepository;
+    private final BlogImageRepository blogImageRepository;
+    private final BlogFileRepository blogFileRepository;
     private final MemberRepository memberRepository;
     private final ApplicationEventPublisher publisher;
 
@@ -67,6 +73,7 @@ public class BlogService {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new EntityNotFoundException(ErrorCode.MEMBER_NOT_FOUND));
         validateBlogKeys(request.thumbnailUrl(), request.fileUrls(), request.imageUrls());
+        validateBlogAssetReferences(null, request.thumbnailUrl(), request.fileUrls(), request.imageUrls());
         BlogPost blogPost = request.toEntity(member);
         attachFiles(blogPost, request.fileUrls());
         attachImages(blogPost, request.imageUrls());
@@ -82,6 +89,7 @@ public class BlogService {
                 .orElseThrow(() -> new EntityNotFoundException(ErrorCode.MEMBER_NOT_FOUND));
         validateManagePermission(blogPost, requester);
         validateBlogKeys(request.thumbnailUrl(), request.fileUrls(), request.imageUrls());
+        validateBlogAssetReferences(blogId, request.thumbnailUrl(), request.fileUrls(), request.imageUrls());
 
         // 교체 전 URL 보관 (S3 정리 비교용)
         List<String> oldFileUrls = blogPost.getFiles().stream().map(BlogFile::getFileUrl).toList();
@@ -229,6 +237,32 @@ public class BlogService {
         String rest = key.substring("blog/".length());
         if (rest.isBlank() || rest.endsWith("/")) {
             throw new InvalidValueException(ErrorCode.BAD_REQUEST);
+        }
+    }
+
+    // 다른 게시글이 이미 참조 중인 blog/ 키를 가져와 삭제 이벤트를 유발하지 못하게 막는다.
+    private void validateBlogAssetReferences(Integer blogId, String thumbnailUrl, List<String> fileUrls, List<String> imageUrls) {
+        Set<String> keys = new LinkedHashSet<>();
+        if (thumbnailUrl != null && !thumbnailUrl.isBlank()) {
+            keys.add(thumbnailUrl);
+        }
+        if (fileUrls != null) {
+            fileUrls.stream().filter(key -> key != null && !key.isBlank()).forEach(keys::add);
+        }
+        if (imageUrls != null) {
+            imageUrls.stream().filter(key -> key != null && !key.isBlank()).forEach(keys::add);
+        }
+        for (String key : keys) {
+            boolean usedByOtherPost = blogId == null
+                    ? blogPostRepository.existsByThumbnailUrl(key)
+                            || blogImageRepository.existsByFileUrl(key)
+                            || blogFileRepository.existsByFileUrl(key)
+                    : blogPostRepository.existsByThumbnailUrlExcludingBlog(key, blogId)
+                            || blogImageRepository.existsByFileUrlExcludingBlog(key, blogId)
+                            || blogFileRepository.existsByFileUrlExcludingBlog(key, blogId);
+            if (usedByOtherPost) {
+                throw new InvalidValueException(ErrorCode.BAD_REQUEST);
+            }
         }
     }
 

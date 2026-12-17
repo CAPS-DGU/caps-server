@@ -186,7 +186,7 @@ public class FileService {
         return key;
     }
 
-    private String validateStoredKey(String fileKey) {
+    public String validateStoredKey(String fileKey) {
         if (fileKey == null || fileKey.isBlank()) {
             throw new InvalidValueException(ErrorCode.BAD_REQUEST);
         }

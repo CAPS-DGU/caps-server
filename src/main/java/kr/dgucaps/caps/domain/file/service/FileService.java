@@ -102,14 +102,15 @@ public class FileService {
      * @return Presigned URL
      */
     public String generatePresignedDownloadUrl(String fileKey, boolean hasAttachment) {
+        String key = validateStoredKey(fileKey);
 
         try {
             GetObjectRequest.Builder requestBuilder = GetObjectRequest.builder()
                     .bucket(bucketName)
-                    .key(fileKey);
+                    .key(key);
 
             if (hasAttachment){
-                String fileName = extractOriginalFileName(fileKey);
+                String fileName = extractOriginalFileName(key);
 
                 String encodedFileName = URLEncoder.encode(fileName, StandardCharsets.UTF_8)
                         .replace("+", "%20")
@@ -130,11 +131,11 @@ public class FileService {
                 PresignedGetObjectRequest presignedRequest = presigner.presignGetObject(presignRequest);
                 String presignedUrl = presignedRequest.url().toString();
 
-                log.info("Presigned URL 생성 완료 (다운로드): fileKey={}", fileKey);
+                log.info("Presigned URL 생성 완료 (다운로드): fileKey={}", key);
                 return presignedUrl;
             }
         } catch (Exception e) {
-            log.error("Presigned URL 생성 실패 (다운로드): fileKey={}", fileKey, e);
+            log.error("Presigned URL 생성 실패 (다운로드): fileKey={}", key, e);
             throw new RuntimeException("Presigned URL 생성에 실패했습니다.", e);
         }
     }

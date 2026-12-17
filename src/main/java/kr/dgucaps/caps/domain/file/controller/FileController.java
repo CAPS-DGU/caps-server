@@ -58,6 +58,12 @@ public class FileController implements FileApi {
     public ResponseEntity<SuccessResponse<?>> getPresignedDownloadUrl(
             @RequestParam("key") @NotBlank String fileKey,
             @RequestParam(name = "download", defaultValue = "false") boolean download) {
+        // 장부 첨부는 회원 이상, 블로그·신고 첨부는 운영진만 임의 키로 조회할 수 있다.
+        boolean ledgerKey = fileKey.startsWith("ledger/");
+        boolean manageKey = (fileKey.startsWith("blog/") || fileKey.startsWith("report/")) && hasManageRole();
+        if (!ledgerKey && !manageKey) {
+            throw new ForbiddenException(ErrorCode.FORBIDDEN);
+        }
         String presignedUrl = fileService.generatePresignedDownloadUrl(fileKey, download);
         return SuccessResponse.ok(Map.of("downloadURL", presignedUrl));
     }
